@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>既製サイズ 詳細チェック｜Suitsmaker</title>
+<!--
+  既成サイズ簡易確認システム（RAPS応用・Wix埋め込み用）
+  - 1ファイル完結。外部CDN・外部API通信なし。入力値はブラウザ内でのみ計算し、送信・保存しない。
+  - これは src/template.html（ひな形）。tools/build_size_master.py が版の設定（RAPS_VARIANT）とサイズ表（SIZE_MASTER）を
+    埋め込み、dist/rental.html（レンタル用・簡易版）と dist/readymade.html（既製全サイズ・詳細版）を作る。dist は手で編集しない。
+  - 設定値（重み・閾値・相談ページURL）は下の RAPS_CONFIG で変更する。
+  仕様: T1_system/docs/t1_size_checker_spec.md
+-->
+<style>
+  :root {
+    --blue: #1a5fb4;
+    --blue-dark: #134a8e;
+    --blue-soft: #e8f0fb;
+    --text: #1f2933;
+    --muted: #52606d;
+    --line: #d3dce6;
+    --warn-bg: #fff4e5;
+    --warn-line: #f0b45c;
+    --warn-text: #7a4a00;
+    --ok: #1e7b4a;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; padding: 0; background: #fff; color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+                 "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+    font-size: 16px; line-height: 1.6;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px 14px 20px; }
+  h1 { font-size: 1.2rem; margin: 0 0 4px; color: var(--blue-dark); }
+  .lead { margin: 0 0 14px; font-size: .9rem; color: var(--muted); }
+  fieldset { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+  legend, .label { display: block; font-weight: 700; font-size: .95rem; margin-bottom: 6px; padding: 0; }
+  .req { color: #b42318; font-size: .75rem; font-weight: 700; margin-left: 6px; }
+  .opt { color: var(--muted); font-size: .75rem; font-weight: 400; margin-left: 6px; }
+
+  /* ボタン型の選択肢 */
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choices label { flex: 1 1 0; min-width: 0; position: relative; }
+  .choices input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .choices span {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    min-height: 44px; padding: 6px 8px; border: 1.5px solid var(--line); border-radius: var(--radius);
+    font-size: .9rem; cursor: pointer; user-select: none; background: #fff;
+  }
+  .choices input:checked + span { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); font-weight: 700; }
+  .choices input:focus-visible + span { outline: 3px solid #8ab4f8; outline-offset: 1px; }
+
+  /* 数値入力 */
+  .num-row { display: flex; align-items: center; gap: 10px; }
+  .num-row input[type=range] { flex: 1; accent-color: var(--blue); min-width: 0; height: 32px; }
+  .num {
+    display: flex; align-items: center; border: 1.5px solid var(--line); border-radius: var(--radius);
+    padding: 0 8px; background: #fff; width: 112px; flex: none;
+  }
+  .num:focus-within { border-color: var(--blue); }
+  .num input {
+    width: 100%; border: 0; outline: 0; font-size: 1.05rem; padding: 8px 0; text-align: right;
+    background: transparent; color: var(--text); -moz-appearance: textfield;
+  }
+  .num input::-webkit-outer-spin-button, .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .num em { font-style: normal; color: var(--muted); font-size: .85rem; margin-left: 4px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .grid3 .num { width: auto; }
+  .grid3 .label { font-weight: 400; font-size: .85rem; margin-bottom: 4px; }
+  .hint { font-size: .8rem; color: var(--muted); margin: 6px 0 0; }
+  .err { color: #b42318; font-size: .82rem; margin: 4px 0 0; min-height: 0; }
+
+  details { border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 14px; }
+  summary { cursor: pointer; font-weight: 700; font-size: .92rem; color: var(--blue-dark); }
+  details[open] summary { margin-bottom: 8px; }
+
+  .btn {
+    display: block; width: 100%; min-height: 50px; border: 0; border-radius: var(--radius);
+    background: var(--blue); color: #fff; font-size: 1.05rem; font-weight: 700; cursor: pointer;
+    text-align: center; text-decoration: none; padding: 12px; line-height: 1.4;
+  }
+  .btn:hover { background: var(--blue-dark); }
+  .btn:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
+  .link-btn {
+    background: none; border: 0; color: var(--blue); text-decoration: underline; cursor: pointer;
+    font-size: .9rem; padding: 8px 0; display: block; margin: 0 auto;
+  }
+
+  /* 結果カード */
+  .result:focus { outline: none; }
+  .result { margin-top: 18px; border: 1.5px solid var(--blue); border-radius: 14px; padding: 16px 14px; }
+  .result .k { font-size: .82rem; color: var(--muted); margin: 0; }
+  .size-big { font-size: 2rem; font-weight: 800; color: var(--blue-dark); margin: 0; line-height: 1.25; }
+  .fit { display: inline-block; font-size: .85rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; margin-top: 4px; }
+  .fit-high { background: #e3f5ea; color: var(--ok); }
+  .fit-mid { background: var(--blue-soft); color: var(--blue-dark); }
+  .fit-low { background: var(--warn-bg); color: var(--warn-text); }
+  .alts { margin: 12px 0 0; padding: 10px 12px; background: #f6f8fb; border-radius: var(--radius); font-size: .9rem; }
+  .alts p { margin: 0; }
+  .comment { margin: 12px 0 0; padding-left: 1.1em; font-size: .92rem; }
+  .comment li { margin-bottom: 2px; }
+  .alert {
+    margin: 12px 0 0; padding: 10px 12px; border: 1.5px solid var(--warn-line); background: var(--warn-bg);
+    color: var(--warn-text); border-radius: var(--radius); font-size: .9rem;
+  }
+  .alert strong { display: block; margin-bottom: 2px; }
+  .cta { margin-top: 14px; }
+  .note { font-size: .78rem; color: var(--muted); margin: 10px 0 0; }
+  .band { margin: 0; font-size: .85rem; color: var(--muted); }
+  .rank { margin: 12px 0 0; }
+  .rank-h { margin: 0 0 4px; font-weight: 700; font-size: .9rem; }
+  .rank table { width: 100%; border-collapse: collapse; font-size: .8rem; table-layout: fixed; }
+  .rank th, .rank td { border-bottom: 1px solid var(--line); padding: 5px 2px; text-align: center; }
+  .rank th { color: var(--muted); font-weight: 400; }
+  .rank td:first-child { font-weight: 700; text-align: left; }
+  .rank th:first-child { text-align: left; }
+  .rank th:first-child, .rank td:first-child { width: 22%; }
+  .rank th:nth-child(2), .rank td:nth-child(2) { width: 18%; }
+  .rank tr.is-chosen td { background: var(--blue-soft); color: var(--blue-dark); }
+  .rank-note { margin: 4px 0 0; font-size: .75rem; color: var(--muted); }
+  .copied { text-align: center; color: var(--ok); font-size: .85rem; min-height: 1.3em; margin: 0; }
+
+  @media (max-width: 380px) {
+    .wrap { padding: 12px 10px 16px; }
+    .num { width: 100px; }
+    .grid3 { gap: 6px; }
+    .size-big { font-size: 1.7rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>小林ゴムの既製サイズから近いサイズを調べる</h1>
+  <p class="lead">100以上ある既製サイズの中から、あなたの体型に近いサイズを探します。既製品を作るときの目安にお使いください。胸囲・腹囲・尻囲を入れると、より正確になります。</p>
+
+  <form id="form" novalidate>
+    <fieldset>
+      <legend>性別<span class="req">必須</span></legend>
+      <div class="choices">
+        <label><input type="radio" name="gender" value="male" checked><span>男性</span></label>
+        <label><input type="radio" name="gender" value="female"><span>女性</span></label>
+        <label><input type="radio" name="gender" value="unisex"><span>指定なし</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <label class="label" for="height_cm">身長<span class="req">必須</span></label>
+      <div class="num-row">
+        <input type="range" id="height_range" min="140" max="200" step="0.5" value="170" aria-label="身長スライダー" tabindex="-1">
+        <div class="num"><input type="number" id="height_cm" inputmode="decimal" min="140" max="200" step="0.1" value="170" required><em>cm</em></div>
+      </div>
+      <p class="err" id="height_cm_err" role="alert"></p>
+    </fieldset>
+
+    <fieldset>
+      <label class="label" for="weight_kg">体重<span class="req">必須</span></label>
+      <div class="num-row">
+        <input type="range" id="weight_range" min="35" max="130" step="0.5" value="65" aria-label="体重スライダー" tabindex="-1">
+        <div class="num"><input type="number" id="weight_kg" inputmode="decimal" min="35" max="130" step="0.1" value="65" required><em>kg</em></div>
+      </div>
+      <p class="err" id="weight_kg_err" role="alert"></p>
+    </fieldset>
+
+    <details id="girths">
+      <summary>胸囲・腹囲・尻囲も入れる<span class="opt">任意・より正確に</span></summary>
+      <div class="grid3">
+        <div>
+          <label class="label" for="chest_cm">胸囲</label>
+          <div class="num"><input type="number" id="chest_cm" inputmode="decimal" min="40" max="160" step="0.1" placeholder="—"><em>cm</em></div>
+        </div>
+        <div>
+          <label class="label" for="waist_cm">腹囲</label>
+          <div class="num"><input type="number" id="waist_cm" inputmode="decimal" min="40" max="160" step="0.1" placeholder="—"><em>cm</em></div>
+        </div>
+        <div>
+          <label class="label" for="hip_cm">尻囲</label>
+          <div class="num"><input type="number" id="hip_cm" inputmode="decimal" min="40" max="160" step="0.1" placeholder="—"><em>cm</em></div>
+        </div>
+      </div>
+      <p class="hint">胸囲＝バスト、腹囲＝ウエスト、尻囲＝ヒップ。メジャーで、それぞれいちばん太いところを水平に測ってください（服の上からなら少し小さめに）。</p>
+      <p class="err" id="girth_err" role="alert"></p>
+    </details>
+
+    <fieldset>
+      <legend>着心地の好み<span class="opt">任意</span></legend>
+      <div class="choices">
+        <label><input type="radio" name="fit_preference" value="tight"><span>フィット重視</span></label>
+        <label><input type="radio" name="fit_preference" value="standard" checked><span>標準</span></label>
+        <label><input type="radio" name="fit_preference" value="loose"><span>ゆったり</span></label>
+      </div>
+    </fieldset>
+
+    <button type="submit" class="btn">サイズをチェックする</button>
+  </form>
+
+  <section class="result" id="result" hidden aria-live="polite" tabindex="-1">
+    <p class="k">おすすめサイズ</p>
+    <p class="size-big" id="r-size"></p>
+    <p class="band" id="r-band"></p>
+    <span class="fit" id="r-fit"></span>
+    <div class="alts" id="r-alts"></div>
+    <ul class="comment" id="r-comment"></ul>
+    <div class="rank" id="r-rank" hidden></div>
+    <div class="alert" id="r-alert" hidden></div>
+    <div class="cta">
+      <a class="btn" id="r-cta" href="#" target="_top">このサイズで空き状況・試着を相談する</a>
+      <button type="button" class="link-btn" id="r-copy">判定結果をコピー（お問い合わせ欄に貼り付け用）</button>
+      <p class="copied" id="r-copied" aria-live="polite"></p>
+    </div>
+    <p class="note">※この結果は目安です。最終的なサイズは試着・スタッフの確認で決めます。入力した数値はこの画面の中だけで計算し、送信・保存はしません。</p>
+  </section>
+</div>
+
+<!-- ============ 設定（ここを書き換える） ============ -->
+<script>
+var RAPS_CONFIG = {
+  // 相談・試着予約ページのURL（Wixのページ）。空なら「お問い合わせください」の表示だけ。
+  consultUrl: "https://www.kobayashigomu.com/kobayashicontact",
+  // オーダー相談ページのURL（アラート表示時のボタン）。空なら consultUrl を使う。
+  orderUrl: "https://www.kobayashigomu.com/fcalte",
+  // 重み係数（仕様書 v1.0 の初期値）。囲みは入力があったときだけ加算。
+  weights: { height_cm: 1.0, weight_kg: 1.2, chest_cm: 0.8, waist_cm: 0.8, hip_cm: 0.8 },
+  // 総合ペナルティがこれを超えたらオーダー相談を推奨
+  OVER_TOLERANCE_THRESHOLD: 8,
+  // 推奨サイズで体重がこれ以上範囲外ならオーダー相談を推奨（身長と体重の乖離）
+  WEIGHT_GAP_ALERT_KG: 6,
+  // 着心地の好みで代わりのサイズを選ぶとき、最良からこの差までのペナルティを許す
+  FIT_SLACK: 3,
+  // 適合度の表示区切り（ペナルティ）
+  FIT_LEVEL_GOOD: 3,
+  // Phase 2用：判定したサイズ（コード・表示名だけ、寸法は送らない）を親ページへpostMessageする
+  postMessageToParent: false
+};
+</script>
+
+<!-- ============ 版の設定・サイズ表（自動生成・手で編集しない） ============ -->
+<script>
+var RAPS_VARIANT = /*VARIANT_BEGIN*/{"id":"readymade","category":"readymade_wetsuit","showRanking":5}/*VARIANT_END*/;
+var SIZE_MASTER = /*SIZE_MASTER_BEGIN*/{"schema_version":"1.1","generated":"2026-12-22","source":"RAPS data/base_model/size (mens_size_data.csv, ladys_size_data.csv)","unisex_maps_to":"male","categories":[{"id":"readymade_wetsuit","label":"既製ウェットスーツ（全サイズ）","provisional":false,"genders":{"male":{"sizes":[{"code":"XSA-1","label":"XSA-1","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":35.0,"chest_cm":75.0,"waist_cm":60.0,"hip_cm":73.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":32.5,"max":37.5},"chest_cm":{"min":74.0,"max":76.0},"waist_cm":{"min":58.5,"max":61.5},"hip_cm":{"min":72.0,"max":74.0},"rank":0},{"code":"XSA","label":"XSA","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":40.0,"chest_cm":77.0,"waist_cm":63.0,"hip_cm":75.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":37.5,"max":42.5},"chest_cm":{"min":76.0,"max":78.0},"waist_cm":{"min":61.5,"max":64.5},"hip_cm":{"min":74.0,"max":77.0},"rank":1},{"code":"XSB","label":"XSB","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":45.0,"chest_cm":79.0,"waist_cm":66.0,"hip_cm":79.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":78.0,"max":80.5},"waist_cm":{"min":64.5,"max":67.5},"hip_cm":{"min":77.0,"max":80.0},"rank":2},{"code":"XSC","label":"XSC","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":50.0,"chest_cm":82.0,"waist_cm":69.0,"hip_cm":81.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":80.5,"max":84.5},"waist_cm":{"min":67.5,"max":71.5},"hip_cm":{"min":80.0,"max":82.5},"rank":3},{"code":"XSD","label":"XSD","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":55.0,"chest_cm":87.0,"waist_cm":74.0,"hip_cm":84.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":84.5,"max":89.5},"waist_cm":{"min":71.5,"max":76.5},"hip_cm":{"min":82.5,"max":86.0},"rank":4},{"code":"XSE","label":"XSE","band_label":"身長帯 XS・155cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":155.0,"weight_kg":60.0,"chest_cm":92.0,"waist_cm":79.0,"hip_cm":88.0},"height_cm":{"min":152.5,"max":157.5},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":89.5,"max":94.5},"waist_cm":{"min":76.5,"max":81.5},"hip_cm":{"min":86.0,"max":90.0},"rank":5},{"code":"SA-1","label":"SA-1","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":35.0,"chest_cm":78.0,"waist_cm":62.0,"hip_cm":76.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":32.5,"max":37.5},"chest_cm":{"min":77.0,"max":79.0},"waist_cm":{"min":60.5,"max":63.5},"hip_cm":{"min":75.0,"max":77.0},"rank":6},{"code":"MSA-1","label":"MSA-1","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":35.0,"chest_cm":78.0,"waist_cm":65.0,"hip_cm":76.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":32.5,"max":37.5},"chest_cm":{"min":77.0,"max":79.0},"waist_cm":{"min":63.5,"max":66.5},"hip_cm":{"min":75.0,"max":77.0},"rank":7},{"code":"SA","label":"SA","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":40.0,"chest_cm":80.0,"waist_cm":65.0,"hip_cm":78.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":37.5,"max":42.5},"chest_cm":{"min":79.0,"max":81.0},"waist_cm":{"min":63.5,"max":66.5},"hip_cm":{"min":77.0,"max":80.0},"rank":8},{"code":"MSA","label":"MSA","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":40.0,"chest_cm":80.0,"waist_cm":68.0,"hip_cm":78.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":37.5,"max":42.5},"chest_cm":{"min":79.0,"max":81.0},"waist_cm":{"min":66.5,"max":69.5},"hip_cm":{"min":77.0,"max":80.0},"rank":9},{"code":"SB","label":"SB","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":45.0,"chest_cm":82.0,"waist_cm":68.0,"hip_cm":82.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":81.0,"max":83.5},"waist_cm":{"min":66.5,"max":69.5},"hip_cm":{"min":80.0,"max":83.0},"rank":10},{"code":"MSB","label":"MSB","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":45.0,"chest_cm":82.0,"waist_cm":71.0,"hip_cm":82.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":81.0,"max":83.5},"waist_cm":{"min":69.5,"max":72.5},"hip_cm":{"min":80.0,"max":83.0},"rank":11},{"code":"SC","label":"SC","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":71.0,"hip_cm":84.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":83.5,"max":87.5},"waist_cm":{"min":69.5,"max":73.5},"hip_cm":{"min":83.0,"max":85.5},"rank":12},{"code":"MSC","label":"MSC","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":74.0,"hip_cm":84.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":83.5,"max":87.5},"waist_cm":{"min":72.5,"max":76.5},"hip_cm":{"min":83.0,"max":85.5},"rank":13},{"code":"SD","label":"SD","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":55.0,"chest_cm":90.0,"waist_cm":76.0,"hip_cm":87.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":87.5,"max":92.5},"waist_cm":{"min":73.5,"max":78.5},"hip_cm":{"min":85.5,"max":89.0},"rank":14},{"code":"MSD","label":"MSD","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":55.0,"chest_cm":90.0,"waist_cm":79.0,"hip_cm":87.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":87.5,"max":92.5},"waist_cm":{"min":76.5,"max":81.5},"hip_cm":{"min":85.5,"max":89.0},"rank":15},{"code":"SE","label":"SE","band_label":"身長帯 S・160cm目安","group":"S/standard","series":"standard","ref":{"height_cm":160.0,"weight_kg":60.0,"chest_cm":95.0,"waist_cm":81.0,"hip_cm":91.0},"height_cm":{"min":157.5,"max":162.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":92.5,"max":97.5},"waist_cm":{"min":78.5,"max":83.5},"hip_cm":{"min":89.0,"max":93.0},"rank":16},{"code":"MSE","label":"MSE","band_label":"身長帯 S・160cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":160.0,"weight_kg":60.0,"chest_cm":95.0,"waist_cm":84.0,"hip_cm":91.0},"height_cm":{"min":158.0,"max":162.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":92.5,"max":97.5},"waist_cm":{"min":81.5,"max":86.5},"hip_cm":{"min":89.0,"max":93.0},"rank":17},{"code":"SMA-1","label":"SMA-1","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":40.0,"chest_cm":81.0,"waist_cm":64.0,"hip_cm":78.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":37.5,"max":42.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":62.5,"max":65.5},"hip_cm":{"min":77.0,"max":79.0},"rank":18},{"code":"MSMA-1","label":"MSMA-1","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":40.0,"chest_cm":81.0,"waist_cm":67.0,"hip_cm":78.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":37.5,"max":42.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":65.5,"max":68.5},"hip_cm":{"min":77.0,"max":79.0},"rank":19},{"code":"SMA","label":"SMA","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":67.0,"hip_cm":80.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":65.5,"max":68.5},"hip_cm":{"min":79.0,"max":82.0},"rank":20},{"code":"MSMA","label":"MSMA","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":70.0,"hip_cm":80.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":68.5,"max":71.5},"hip_cm":{"min":79.0,"max":82.0},"rank":21},{"code":"SMB","label":"SMB","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":70.0,"hip_cm":84.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":86.5},"waist_cm":{"min":68.5,"max":71.5},"hip_cm":{"min":82.0,"max":85.0},"rank":22},{"code":"MSMB","label":"MSMB","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":73.0,"hip_cm":84.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":86.5},"waist_cm":{"min":71.5,"max":74.5},"hip_cm":{"min":82.0,"max":85.0},"rank":23},{"code":"SMC","label":"SMC","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":55.0,"chest_cm":88.0,"waist_cm":73.0,"hip_cm":86.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.5,"max":90.5},"waist_cm":{"min":71.5,"max":75.5},"hip_cm":{"min":85.0,"max":87.5},"rank":24},{"code":"MSMC","label":"MSMC","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":55.0,"chest_cm":88.0,"waist_cm":76.0,"hip_cm":86.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.5,"max":90.5},"waist_cm":{"min":74.5,"max":78.5},"hip_cm":{"min":85.0,"max":87.5},"rank":25},{"code":"SMD","label":"SMD","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":60.0,"chest_cm":93.0,"waist_cm":78.0,"hip_cm":89.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":90.5,"max":95.5},"waist_cm":{"min":75.5,"max":80.5},"hip_cm":{"min":87.5,"max":91.0},"rank":26},{"code":"MSMD","label":"MSMD","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":60.0,"chest_cm":93.0,"waist_cm":81.0,"hip_cm":89.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":90.5,"max":95.5},"waist_cm":{"min":78.5,"max":83.5},"hip_cm":{"min":87.5,"max":91.0},"rank":27},{"code":"SME","label":"SME","band_label":"身長帯 SM・164cm目安","group":"SM/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":65.0,"chest_cm":98.0,"waist_cm":83.0,"hip_cm":93.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":95.5,"max":100.5},"waist_cm":{"min":80.5,"max":85.5},"hip_cm":{"min":91.0,"max":95.0},"rank":28},{"code":"MSME","label":"MSME","band_label":"身長帯 SM・164cm目安・腹囲大きめ（M）","group":"SM/M","series":"M","ref":{"height_cm":164.0,"weight_kg":65.0,"chest_cm":98.0,"waist_cm":86.0,"hip_cm":93.0},"height_cm":{"min":162.0,"max":165.5},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":95.5,"max":100.5},"waist_cm":{"min":83.5,"max":88.5},"hip_cm":{"min":91.0,"max":95.0},"rank":29},{"code":"MA-1","label":"MA-1","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":66.0,"hip_cm":80.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":64.5,"max":67.5},"hip_cm":{"min":79.0,"max":81.0},"rank":30},{"code":"MMA-1","label":"MMA-1","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":69.0,"hip_cm":80.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":67.5,"max":70.5},"hip_cm":{"min":79.0,"max":81.0},"rank":31},{"code":"MA","label":"MA","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":82.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":67.5,"max":70.5},"hip_cm":{"min":81.0,"max":84.0},"rank":32},{"code":"MMA","label":"MMA","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":72.0,"hip_cm":82.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":70.5,"max":73.5},"hip_cm":{"min":81.0,"max":84.0},"rank":33},{"code":"MB","label":"MB","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":55.0,"chest_cm":87.0,"waist_cm":72.0,"hip_cm":86.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.0,"max":88.5},"waist_cm":{"min":70.5,"max":73.5},"hip_cm":{"min":84.0,"max":87.0},"rank":34},{"code":"MMB","label":"MMB","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":55.0,"chest_cm":87.0,"waist_cm":75.0,"hip_cm":86.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.0,"max":88.5},"waist_cm":{"min":73.5,"max":76.5},"hip_cm":{"min":84.0,"max":87.0},"rank":35},{"code":"MC","label":"MC","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":75.0,"hip_cm":88.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":88.5,"max":92.5},"waist_cm":{"min":73.5,"max":77.5},"hip_cm":{"min":87.0,"max":89.5},"rank":36},{"code":"MMC","label":"MMC","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":78.0,"hip_cm":88.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":88.5,"max":92.5},"waist_cm":{"min":76.5,"max":80.5},"hip_cm":{"min":87.0,"max":89.5},"rank":37},{"code":"MD","label":"MD","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":65.0,"chest_cm":95.0,"waist_cm":80.0,"hip_cm":91.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":92.5,"max":97.5},"waist_cm":{"min":77.5,"max":82.5},"hip_cm":{"min":89.5,"max":93.0},"rank":38},{"code":"MMD","label":"MMD","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":65.0,"chest_cm":95.0,"waist_cm":83.0,"hip_cm":91.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":92.5,"max":97.5},"waist_cm":{"min":80.5,"max":85.5},"hip_cm":{"min":89.5,"max":93.0},"rank":39},{"code":"ME","label":"ME","band_label":"身長帯 M・167cm目安","group":"M/standard","series":"standard","ref":{"height_cm":167.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":85.0,"hip_cm":95.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":97.5,"max":102.5},"waist_cm":{"min":82.5,"max":87.5},"hip_cm":{"min":93.0,"max":97.0},"rank":40},{"code":"MME","label":"MME","band_label":"身長帯 M・167cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":167.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":88.0,"hip_cm":95.0},"height_cm":{"min":165.5,"max":169.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":97.5,"max":102.5},"waist_cm":{"min":85.5,"max":90.5},"hip_cm":{"min":93.0,"max":97.0},"rank":41},{"code":"MLA-1","label":"MLA-1","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":45.0,"chest_cm":80.0,"waist_cm":67.0,"hip_cm":80.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":78.0,"max":82.0},"waist_cm":{"min":65.5,"max":68.5},"hip_cm":{"min":79.0,"max":81.0},"rank":42},{"code":"MMLA-1","label":"MMLA-1","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":45.0,"chest_cm":80.0,"waist_cm":67.0,"hip_cm":80.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":78.0,"max":82.0},"waist_cm":{"min":65.5,"max":68.5},"hip_cm":{"min":79.0,"max":81.0},"rank":43},{"code":"MLA-2","label":"MLA-2","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":50.0,"chest_cm":84.0,"waist_cm":70.0,"hip_cm":82.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":82.0,"max":86.0},"waist_cm":{"min":68.5,"max":71.0},"hip_cm":{"min":81.0,"max":83.0},"rank":44},{"code":"MMLA-2","label":"MMLA-2","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":50.0,"chest_cm":84.0,"waist_cm":70.0,"hip_cm":82.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":82.0,"max":86.0},"waist_cm":{"min":68.5,"max":72.5},"hip_cm":{"min":81.0,"max":83.0},"rank":45},{"code":"MLA","label":"MLA","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":55.0,"chest_cm":88.0,"waist_cm":72.0,"hip_cm":84.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.0,"max":89.0},"waist_cm":{"min":71.0,"max":73.5},"hip_cm":{"min":83.0,"max":86.0},"rank":46},{"code":"MMLA","label":"MMLA","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":55.0,"chest_cm":88.0,"waist_cm":75.0,"hip_cm":84.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":86.0,"max":89.0},"waist_cm":{"min":72.5,"max":76.5},"hip_cm":{"min":83.0,"max":86.0},"rank":47},{"code":"MLB","label":"MLB","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":75.0,"hip_cm":88.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":89.0,"max":91.5},"waist_cm":{"min":73.5,"max":76.5},"hip_cm":{"min":86.0,"max":89.0},"rank":48},{"code":"MMLB","label":"MMLB","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":78.0,"hip_cm":88.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":89.0,"max":91.5},"waist_cm":{"min":76.5,"max":79.5},"hip_cm":{"min":86.0,"max":89.0},"rank":49},{"code":"MLC","label":"MLC","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":65.0,"chest_cm":93.0,"waist_cm":78.0,"hip_cm":90.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":91.5,"max":95.5},"waist_cm":{"min":76.5,"max":80.5},"hip_cm":{"min":89.0,"max":91.5},"rank":50},{"code":"MMLC","label":"MMLC","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":65.0,"chest_cm":93.0,"waist_cm":81.0,"hip_cm":90.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":91.5,"max":95.5},"waist_cm":{"min":79.5,"max":83.5},"hip_cm":{"min":89.0,"max":91.5},"rank":51},{"code":"MLD","label":"MLD","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":70.0,"chest_cm":98.0,"waist_cm":83.0,"hip_cm":93.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":95.5,"max":100.5},"waist_cm":{"min":80.5,"max":85.5},"hip_cm":{"min":91.5,"max":95.0},"rank":52},{"code":"MMLD","label":"MMLD","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":70.0,"chest_cm":98.0,"waist_cm":86.0,"hip_cm":93.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":95.5,"max":100.5},"waist_cm":{"min":83.5,"max":88.5},"hip_cm":{"min":91.5,"max":95.0},"rank":53},{"code":"MLE","label":"MLE","band_label":"身長帯 ML・171cm目安","group":"ML/standard","series":"standard","ref":{"height_cm":171.0,"weight_kg":75.0,"chest_cm":103.0,"waist_cm":88.0,"hip_cm":97.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":100.5,"max":105.5},"waist_cm":{"min":85.5,"max":90.5},"hip_cm":{"min":95.0,"max":99.0},"rank":54},{"code":"MMLE","label":"MMLE","band_label":"身長帯 ML・171cm目安・腹囲大きめ（M）","group":"ML/M","series":"M","ref":{"height_cm":171.0,"weight_kg":75.0,"chest_cm":103.0,"waist_cm":91.0,"hip_cm":97.0},"height_cm":{"min":169.0,"max":173.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":100.5,"max":105.5},"waist_cm":{"min":88.5,"max":93.5},"hip_cm":{"min":95.0,"max":99.0},"rank":55},{"code":"LA-2","label":"LA-2","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":45.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":82.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":67.5,"max":70.5},"hip_cm":{"min":80.0,"max":84.0},"rank":56},{"code":"LAM-2","label":"LAM-2","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":45.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":82.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":67.5,"max":70.5},"hip_cm":{"min":80.0,"max":84.0},"rank":57},{"code":"LA-1","label":"LA-1","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":50.0,"chest_cm":87.0,"waist_cm":72.0,"hip_cm":86.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":86.0,"max":89.0},"waist_cm":{"min":70.5,"max":73.5},"hip_cm":{"min":84.0,"max":86.5},"rank":58},{"code":"LAM-1","label":"LAM-1","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":50.0,"chest_cm":87.0,"waist_cm":72.0,"hip_cm":86.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":86.0,"max":89.0},"waist_cm":{"min":70.5,"max":75.0},"hip_cm":{"min":84.0,"max":86.5},"rank":59},{"code":"LA","label":"LA","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":55.0,"chest_cm":91.0,"waist_cm":75.0,"hip_cm":87.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":89.0,"max":92.0},"waist_cm":{"min":73.5,"max":76.5},"hip_cm":{"min":86.5,"max":89.0},"rank":60},{"code":"LAM","label":"LAM","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":55.0,"chest_cm":91.0,"waist_cm":78.0,"hip_cm":87.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":89.0,"max":92.0},"waist_cm":{"min":75.0,"max":79.5},"hip_cm":{"min":86.5,"max":89.0},"rank":61},{"code":"LB","label":"LB","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":60.0,"chest_cm":93.0,"waist_cm":78.0,"hip_cm":91.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":92.0,"max":94.5},"waist_cm":{"min":76.5,"max":79.5},"hip_cm":{"min":89.0,"max":92.0},"rank":62},{"code":"LBM","label":"LBM","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":60.0,"chest_cm":93.0,"waist_cm":81.0,"hip_cm":91.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":92.0,"max":94.5},"waist_cm":{"min":79.5,"max":82.5},"hip_cm":{"min":89.0,"max":92.0},"rank":63},{"code":"LC","label":"LC","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":65.0,"chest_cm":96.0,"waist_cm":81.0,"hip_cm":93.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":94.5,"max":98.5},"waist_cm":{"min":79.5,"max":83.5},"hip_cm":{"min":92.0,"max":94.5},"rank":64},{"code":"LCM","label":"LCM","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":65.0,"chest_cm":96.0,"waist_cm":84.0,"hip_cm":93.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":94.5,"max":98.5},"waist_cm":{"min":82.5,"max":86.5},"hip_cm":{"min":92.0,"max":94.5},"rank":65},{"code":"LD","label":"LD","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":70.0,"chest_cm":101.0,"waist_cm":86.0,"hip_cm":96.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":98.5,"max":103.5},"waist_cm":{"min":83.5,"max":88.5},"hip_cm":{"min":94.5,"max":98.0},"rank":66},{"code":"LDM","label":"LDM","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":70.0,"chest_cm":101.0,"waist_cm":89.0,"hip_cm":96.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":98.5,"max":103.5},"waist_cm":{"min":86.5,"max":91.5},"hip_cm":{"min":94.5,"max":98.0},"rank":67},{"code":"LE","label":"LE","band_label":"身長帯 L・175cm目安","group":"L/standard","series":"standard","ref":{"height_cm":175.0,"weight_kg":75.0,"chest_cm":106.0,"waist_cm":91.0,"hip_cm":100.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":103.5,"max":108.5},"waist_cm":{"min":88.5,"max":93.5},"hip_cm":{"min":98.0,"max":102.0},"rank":68},{"code":"LEM","label":"LEM","band_label":"身長帯 L・175cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":175.0,"weight_kg":75.0,"chest_cm":106.0,"waist_cm":94.0,"hip_cm":100.0},"height_cm":{"min":173.0,"max":177.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":103.5,"max":108.5},"waist_cm":{"min":91.5,"max":96.5},"hip_cm":{"min":98.0,"max":102.0},"rank":69},{"code":"XLA-2","label":"XLA-2","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":50.0,"chest_cm":88.0,"waist_cm":72.0,"hip_cm":84.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":86.0,"max":90.0},"waist_cm":{"min":70.5,"max":73.5},"hip_cm":{"min":82.0,"max":86.0},"rank":70},{"code":"MXLA-2","label":"MXLA-2","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":50.0,"chest_cm":88.0,"waist_cm":72.0,"hip_cm":84.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":86.0,"max":90.0},"waist_cm":{"min":70.5,"max":73.5},"hip_cm":{"min":82.0,"max":86.0},"rank":71},{"code":"XLA-1","label":"XLA-1","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":55.0,"chest_cm":92.0,"waist_cm":75.0,"hip_cm":88.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":90.0,"max":93.5},"waist_cm":{"min":73.5,"max":77.0},"hip_cm":{"min":86.0,"max":89.5},"rank":72},{"code":"MXLA-1","label":"MXLA-1","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":55.0,"chest_cm":92.0,"waist_cm":75.0,"hip_cm":88.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":90.0,"max":93.5},"waist_cm":{"min":73.5,"max":78.5},"hip_cm":{"min":86.0,"max":89.5},"rank":73},{"code":"XLA","label":"XLA","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":60.0,"chest_cm":95.0,"waist_cm":79.0,"hip_cm":91.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":93.5,"max":96.0},"waist_cm":{"min":77.0,"max":80.5},"hip_cm":{"min":89.5,"max":93.0},"rank":74},{"code":"MXLA","label":"MXLA","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":60.0,"chest_cm":95.0,"waist_cm":82.0,"hip_cm":91.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":93.5,"max":96.0},"waist_cm":{"min":78.5,"max":83.5},"hip_cm":{"min":89.5,"max":93.0},"rank":75},{"code":"XLB","label":"XLB","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":65.0,"chest_cm":97.0,"waist_cm":82.0,"hip_cm":95.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":96.0,"max":98.5},"waist_cm":{"min":80.5,"max":83.5},"hip_cm":{"min":93.0,"max":96.0},"rank":76},{"code":"MXLB","label":"MXLB","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":65.0,"chest_cm":97.0,"waist_cm":85.0,"hip_cm":95.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":96.0,"max":98.5},"waist_cm":{"min":83.5,"max":86.5},"hip_cm":{"min":93.0,"max":96.0},"rank":77},{"code":"XLC","label":"XLC","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":85.0,"hip_cm":97.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":98.5,"max":102.5},"waist_cm":{"min":83.5,"max":87.5},"hip_cm":{"min":96.0,"max":98.5},"rank":78},{"code":"MXLC","label":"MXLC","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":88.0,"hip_cm":97.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":98.5,"max":102.5},"waist_cm":{"min":86.5,"max":90.5},"hip_cm":{"min":96.0,"max":98.5},"rank":79},{"code":"XLD","label":"XLD","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":75.0,"chest_cm":105.0,"waist_cm":90.0,"hip_cm":100.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":102.5,"max":107.5},"waist_cm":{"min":87.5,"max":92.5},"hip_cm":{"min":98.5,"max":102.0},"rank":80},{"code":"MXLD","label":"MXLD","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":75.0,"chest_cm":105.0,"waist_cm":93.0,"hip_cm":100.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":102.5,"max":107.5},"waist_cm":{"min":90.5,"max":95.5},"hip_cm":{"min":98.5,"max":102.0},"rank":81},{"code":"XLE","label":"XLE","band_label":"身長帯 XL・179cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":179.0,"weight_kg":80.0,"chest_cm":110.0,"waist_cm":95.0,"hip_cm":104.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":77.5,"max":82.5},"chest_cm":{"min":107.5,"max":112.5},"waist_cm":{"min":92.5,"max":97.5},"hip_cm":{"min":102.0,"max":106.0},"rank":82},{"code":"MXLE","label":"MXLE","band_label":"身長帯 XL・179cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":179.0,"weight_kg":80.0,"chest_cm":110.0,"waist_cm":98.0,"hip_cm":104.0},"height_cm":{"min":177.0,"max":181.0},"weight_kg":{"min":77.5,"max":82.5},"chest_cm":{"min":107.5,"max":112.5},"waist_cm":{"min":95.5,"max":100.5},"hip_cm":{"min":102.0,"max":106.0},"rank":83},{"code":"XXLA","label":"XXLA","band_label":"身長帯 XXL・183cm目安","group":"XXL/standard","series":"standard","ref":{"height_cm":183.0,"weight_kg":65.0,"chest_cm":98.0,"waist_cm":82.0,"hip_cm":95.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":97.0,"max":99.0},"waist_cm":{"min":80.5,"max":83.5},"hip_cm":{"min":93.0,"max":97.0},"rank":84},{"code":"MXXLA","label":"MXXLA","band_label":"身長帯 XXL・183cm目安・腹囲大きめ（M）","group":"XXL/M","series":"M","ref":{"height_cm":183.0,"weight_kg":65.0,"chest_cm":98.0,"waist_cm":85.0,"hip_cm":95.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":62.5,"max":67.5},"chest_cm":{"min":97.0,"max":99.0},"waist_cm":{"min":83.5,"max":86.5},"hip_cm":{"min":93.0,"max":97.0},"rank":85},{"code":"XXLB","label":"XXLB","band_label":"身長帯 XXL・183cm目安","group":"XXL/standard","series":"standard","ref":{"height_cm":183.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":85.0,"hip_cm":99.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":99.0,"max":101.5},"waist_cm":{"min":83.5,"max":86.5},"hip_cm":{"min":97.0,"max":100.0},"rank":86},{"code":"MXXLB","label":"MXXLB","band_label":"身長帯 XXL・183cm目安・腹囲大きめ（M）","group":"XXL/M","series":"M","ref":{"height_cm":183.0,"weight_kg":70.0,"chest_cm":100.0,"waist_cm":88.0,"hip_cm":99.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":67.5,"max":72.5},"chest_cm":{"min":99.0,"max":101.5},"waist_cm":{"min":86.5,"max":89.5},"hip_cm":{"min":97.0,"max":100.0},"rank":87},{"code":"XXLC","label":"XXLC","band_label":"身長帯 XXL・183cm目安","group":"XXL/standard","series":"standard","ref":{"height_cm":183.0,"weight_kg":75.0,"chest_cm":103.0,"waist_cm":88.0,"hip_cm":101.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":101.5,"max":105.5},"waist_cm":{"min":86.5,"max":90.5},"hip_cm":{"min":100.0,"max":102.5},"rank":88},{"code":"MXXLC","label":"MXXLC","band_label":"身長帯 XXL・183cm目安・腹囲大きめ（M）","group":"XXL/M","series":"M","ref":{"height_cm":183.0,"weight_kg":75.0,"chest_cm":103.0,"waist_cm":91.0,"hip_cm":101.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":72.5,"max":77.5},"chest_cm":{"min":101.5,"max":105.5},"waist_cm":{"min":89.5,"max":93.5},"hip_cm":{"min":100.0,"max":102.5},"rank":89},{"code":"XXLD","label":"XXLD","band_label":"身長帯 XXL・183cm目安","group":"XXL/standard","series":"standard","ref":{"height_cm":183.0,"weight_kg":80.0,"chest_cm":108.0,"waist_cm":93.0,"hip_cm":104.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":77.5,"max":82.5},"chest_cm":{"min":105.5,"max":110.5},"waist_cm":{"min":90.5,"max":95.5},"hip_cm":{"min":102.5,"max":106.0},"rank":90},{"code":"MXXLD","label":"MXXLD","band_label":"身長帯 XXL・183cm目安・腹囲大きめ（M）","group":"XXL/M","series":"M","ref":{"height_cm":183.0,"weight_kg":80.0,"chest_cm":108.0,"waist_cm":96.0,"hip_cm":104.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":77.5,"max":82.5},"chest_cm":{"min":105.5,"max":110.5},"waist_cm":{"min":93.5,"max":98.5},"hip_cm":{"min":102.5,"max":106.0},"rank":91},{"code":"XXLE","label":"XXLE","band_label":"身長帯 XXL・183cm目安","group":"XXL/standard","series":"standard","ref":{"height_cm":183.0,"weight_kg":85.0,"chest_cm":113.0,"waist_cm":98.0,"hip_cm":108.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":82.5,"max":87.5},"chest_cm":{"min":110.5,"max":115.5},"waist_cm":{"min":95.5,"max":100.5},"hip_cm":{"min":106.0,"max":110.0},"rank":92},{"code":"MXXLE","label":"MXXLE","band_label":"身長帯 XXL・183cm目安・腹囲大きめ（M）","group":"XXL/M","series":"M","ref":{"height_cm":183.0,"weight_kg":85.0,"chest_cm":113.0,"waist_cm":101.0,"hip_cm":108.0},"height_cm":{"min":181.0,"max":185.0},"weight_kg":{"min":82.5,"max":87.5},"chest_cm":{"min":110.5,"max":115.5},"waist_cm":{"min":98.5,"max":103.5},"hip_cm":{"min":106.0,"max":110.0},"rank":93}]},"female":{"sizes":[{"code":"W2XSA-1","label":"W2XSA-1","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":22.0,"chest_cm":64.0,"waist_cm":53.0,"hip_cm":68.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":21.5,"max":22.5},"chest_cm":{"min":63.0,"max":65.0},"waist_cm":{"min":52.0,"max":54.0},"hip_cm":{"min":67.0,"max":69.0},"rank":0},{"code":"W2XSA","label":"W2XSA","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":23.0,"chest_cm":66.0,"waist_cm":55.0,"hip_cm":70.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":22.5,"max":24.5},"chest_cm":{"min":65.0,"max":67.0},"waist_cm":{"min":54.0,"max":56.0},"hip_cm":{"min":69.0,"max":71.0},"rank":1},{"code":"W2XSB","label":"W2XSB","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":26.0,"chest_cm":68.0,"waist_cm":57.0,"hip_cm":72.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":24.5,"max":28.0},"chest_cm":{"min":67.0,"max":68.5},"waist_cm":{"min":56.0,"max":57.5},"hip_cm":{"min":71.0,"max":72.5},"rank":2},{"code":"W2XSC","label":"W2XSC","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":30.0,"chest_cm":69.0,"waist_cm":58.0,"hip_cm":73.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":28.0,"max":32.0},"chest_cm":{"min":68.5,"max":69.5},"waist_cm":{"min":57.5,"max":58.5},"hip_cm":{"min":72.5,"max":73.5},"rank":3},{"code":"W2XSD","label":"W2XSD","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":34.0,"chest_cm":70.0,"waist_cm":59.0,"hip_cm":74.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":32.0,"max":36.5},"chest_cm":{"min":69.5,"max":71.0},"waist_cm":{"min":58.5,"max":60.0},"hip_cm":{"min":73.5,"max":75.0},"rank":4},{"code":"W2XSE","label":"W2XSE","band_label":"身長帯 W2XS・138cm目安","group":"2XS/standard","series":"standard","ref":{"height_cm":138.0,"weight_kg":39.0,"chest_cm":72.0,"waist_cm":61.0,"hip_cm":76.0},"height_cm":{"min":134.5,"max":141.5},"weight_kg":{"min":36.5,"max":41.5},"chest_cm":{"min":71.0,"max":73.0},"waist_cm":{"min":60.0,"max":62.0},"hip_cm":{"min":75.0,"max":77.0},"rank":5},{"code":"WXSA-1","label":"WXSA-1","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":33.0,"chest_cm":67.0,"waist_cm":53.0,"hip_cm":73.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":32.5,"max":33.5},"chest_cm":{"min":66.0,"max":68.0},"waist_cm":{"min":52.0,"max":54.0},"hip_cm":{"min":72.0,"max":74.0},"rank":6},{"code":"WXSA","label":"WXSA","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":34.0,"chest_cm":69.0,"waist_cm":55.0,"hip_cm":75.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":33.5,"max":34.5},"chest_cm":{"min":68.0,"max":70.0},"waist_cm":{"min":54.0,"max":56.0},"hip_cm":{"min":74.0,"max":76.0},"rank":7},{"code":"WXSB","label":"WXSB","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":35.0,"chest_cm":71.0,"waist_cm":57.0,"hip_cm":77.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":34.5,"max":36.0},"chest_cm":{"min":70.0,"max":71.5},"waist_cm":{"min":56.0,"max":57.5},"hip_cm":{"min":76.0,"max":77.5},"rank":8},{"code":"WXSC","label":"WXSC","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":37.0,"chest_cm":72.0,"waist_cm":58.0,"hip_cm":78.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":36.0,"max":40.5},"chest_cm":{"min":71.5,"max":72.5},"waist_cm":{"min":57.5,"max":58.5},"hip_cm":{"min":77.5,"max":78.5},"rank":9},{"code":"WXSD","label":"WXSD","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":44.0,"chest_cm":73.0,"waist_cm":59.0,"hip_cm":79.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":40.5,"max":45.5},"chest_cm":{"min":72.5,"max":74.0},"waist_cm":{"min":58.5,"max":60.0},"hip_cm":{"min":78.5,"max":80.0},"rank":10},{"code":"WXSE","label":"WXSE","band_label":"身長帯 WXS・145cm目安","group":"XS/standard","series":"standard","ref":{"height_cm":145.0,"weight_kg":47.0,"chest_cm":75.0,"waist_cm":61.0,"hip_cm":81.0},"height_cm":{"min":141.5,"max":148.75},"weight_kg":{"min":45.5,"max":48.5},"chest_cm":{"min":74.0,"max":76.0},"waist_cm":{"min":60.0,"max":62.0},"hip_cm":{"min":80.0,"max":82.0},"rank":11},{"code":"WSA-1","label":"WSA-1","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":33.0,"chest_cm":73.0,"waist_cm":54.0,"hip_cm":75.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":32.0,"max":34.0},"chest_cm":{"min":72.0,"max":74.0},"waist_cm":{"min":53.0,"max":55.0},"hip_cm":{"min":74.0,"max":76.0},"rank":12},{"code":"WSA","label":"WSA","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":35.0,"chest_cm":75.0,"waist_cm":56.0,"hip_cm":77.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":34.0,"max":37.0},"chest_cm":{"min":74.0,"max":76.0},"waist_cm":{"min":55.0,"max":57.0},"hip_cm":{"min":76.0,"max":78.0},"rank":13},{"code":"MWSA-1","label":"MWSA-1","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":35.0,"chest_cm":73.0,"waist_cm":58.0,"hip_cm":75.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":32.5,"max":37.5},"chest_cm":{"min":72.0,"max":74.0},"waist_cm":{"min":57.0,"max":59.0},"hip_cm":{"min":74.0,"max":76.0},"rank":14},{"code":"MWSA","label":"MWSA","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":35.0,"chest_cm":75.0,"waist_cm":60.0,"hip_cm":77.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":33.0,"max":37.0},"chest_cm":{"min":74.0,"max":76.0},"waist_cm":{"min":59.0,"max":61.0},"hip_cm":{"min":76.0,"max":78.0},"rank":15},{"code":"WSB","label":"WSB","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":39.0,"chest_cm":77.0,"waist_cm":58.0,"hip_cm":79.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":37.0,"max":40.5},"chest_cm":{"min":76.0,"max":77.5},"waist_cm":{"min":57.0,"max":58.5},"hip_cm":{"min":78.0,"max":79.5},"rank":16},{"code":"MWSB","label":"MWSB","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":39.0,"chest_cm":77.0,"waist_cm":62.0,"hip_cm":79.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":37.0,"max":40.5},"chest_cm":{"min":76.0,"max":77.5},"waist_cm":{"min":61.0,"max":62.5},"hip_cm":{"min":78.0,"max":79.5},"rank":17},{"code":"WSC","label":"WSC","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":42.0,"chest_cm":78.0,"waist_cm":59.0,"hip_cm":80.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":40.5,"max":44.5},"chest_cm":{"min":77.5,"max":78.5},"waist_cm":{"min":58.5,"max":59.5},"hip_cm":{"min":79.5,"max":80.5},"rank":18},{"code":"MWSC","label":"MWSC","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":42.0,"chest_cm":78.0,"waist_cm":63.0,"hip_cm":80.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":40.5,"max":44.5},"chest_cm":{"min":77.5,"max":78.5},"waist_cm":{"min":62.5,"max":63.5},"hip_cm":{"min":79.5,"max":80.5},"rank":19},{"code":"WSD","label":"WSD","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":47.0,"chest_cm":79.0,"waist_cm":60.0,"hip_cm":81.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":44.5,"max":49.5},"chest_cm":{"min":78.5,"max":80.0},"waist_cm":{"min":59.5,"max":61.0},"hip_cm":{"min":80.5,"max":82.0},"rank":20},{"code":"MWSD","label":"MWSD","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":47.0,"chest_cm":79.0,"waist_cm":64.0,"hip_cm":81.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":44.5,"max":49.5},"chest_cm":{"min":78.5,"max":80.0},"waist_cm":{"min":63.5,"max":65.0},"hip_cm":{"min":80.5,"max":82.0},"rank":21},{"code":"WSE","label":"WSE","band_label":"身長帯 WS・152.5cm目安","group":"S/standard","series":"standard","ref":{"height_cm":152.5,"weight_kg":52.0,"chest_cm":81.0,"waist_cm":62.0,"hip_cm":83.0},"height_cm":{"min":148.75,"max":154.75},"weight_kg":{"min":49.5,"max":54.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":61.0,"max":63.0},"hip_cm":{"min":82.0,"max":84.0},"rank":22},{"code":"MWSE","label":"MWSE","band_label":"身長帯 WS・152.5cm目安・腹囲大きめ（M）","group":"S/M","series":"M","ref":{"height_cm":152.5,"weight_kg":52.0,"chest_cm":81.0,"waist_cm":66.0,"hip_cm":83.0},"height_cm":{"min":150.25,"max":154.75},"weight_kg":{"min":49.5,"max":54.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":65.0,"max":67.0},"hip_cm":{"min":82.0,"max":84.0},"rank":23},{"code":"WMA-1","label":"WMA-1","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":36.0,"chest_cm":77.0,"waist_cm":57.0,"hip_cm":79.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":35.0,"max":37.0},"chest_cm":{"min":76.0,"max":78.0},"waist_cm":{"min":56.0,"max":58.0},"hip_cm":{"min":78.0,"max":80.0},"rank":24},{"code":"WMA","label":"WMA","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":38.0,"chest_cm":79.0,"waist_cm":59.0,"hip_cm":81.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":37.0,"max":40.0},"chest_cm":{"min":78.0,"max":80.0},"waist_cm":{"min":58.0,"max":60.0},"hip_cm":{"min":80.0,"max":82.0},"rank":25},{"code":"MWMA-1","label":"MWMA-1","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":38.0,"chest_cm":77.0,"waist_cm":61.0,"hip_cm":79.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":35.5,"max":40.5},"chest_cm":{"min":76.0,"max":78.0},"waist_cm":{"min":60.0,"max":62.0},"hip_cm":{"min":78.0,"max":80.0},"rank":26},{"code":"MWMA","label":"MWMA","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":38.0,"chest_cm":79.0,"waist_cm":63.0,"hip_cm":81.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":36.0,"max":40.0},"chest_cm":{"min":78.0,"max":80.0},"waist_cm":{"min":62.0,"max":64.0},"hip_cm":{"min":80.0,"max":82.0},"rank":27},{"code":"WMB","label":"WMB","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":42.0,"chest_cm":81.0,"waist_cm":61.0,"hip_cm":83.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":40.0,"max":44.0},"chest_cm":{"min":80.0,"max":81.5},"waist_cm":{"min":60.0,"max":61.5},"hip_cm":{"min":82.0,"max":83.5},"rank":28},{"code":"MWMB","label":"MWMB","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":42.0,"chest_cm":81.0,"waist_cm":65.0,"hip_cm":83.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":40.0,"max":44.0},"chest_cm":{"min":80.0,"max":81.5},"waist_cm":{"min":64.0,"max":65.5},"hip_cm":{"min":82.0,"max":83.5},"rank":29},{"code":"WMC","label":"WMC","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":46.0,"chest_cm":82.0,"waist_cm":62.0,"hip_cm":84.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":44.0,"max":48.5},"chest_cm":{"min":81.5,"max":82.5},"waist_cm":{"min":61.5,"max":62.5},"hip_cm":{"min":83.5,"max":84.5},"rank":30},{"code":"MWMC","label":"MWMC","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":46.0,"chest_cm":82.0,"waist_cm":66.0,"hip_cm":84.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":44.0,"max":48.5},"chest_cm":{"min":81.5,"max":82.5},"waist_cm":{"min":65.5,"max":66.5},"hip_cm":{"min":83.5,"max":84.5},"rank":31},{"code":"WMD","label":"WMD","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":51.0,"chest_cm":83.0,"waist_cm":63.0,"hip_cm":85.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":48.5,"max":53.5},"chest_cm":{"min":82.5,"max":84.0},"waist_cm":{"min":62.5,"max":64.0},"hip_cm":{"min":84.5,"max":86.0},"rank":32},{"code":"MWMD","label":"MWMD","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":51.0,"chest_cm":83.0,"waist_cm":67.0,"hip_cm":85.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":48.5,"max":53.5},"chest_cm":{"min":82.5,"max":84.0},"waist_cm":{"min":66.5,"max":68.0},"hip_cm":{"min":84.5,"max":86.0},"rank":33},{"code":"WME","label":"WME","band_label":"身長帯 WM・157cm目安","group":"M/standard","series":"standard","ref":{"height_cm":157.0,"weight_kg":56.0,"chest_cm":85.0,"waist_cm":65.0,"hip_cm":87.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":53.5,"max":58.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":64.0,"max":66.0},"hip_cm":{"min":86.0,"max":88.0},"rank":34},{"code":"MWME","label":"MWME","band_label":"身長帯 WM・157cm目安・腹囲大きめ（M）","group":"M/M","series":"M","ref":{"height_cm":157.0,"weight_kg":56.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":87.0},"height_cm":{"min":154.75,"max":160.5},"weight_kg":{"min":53.5,"max":58.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":68.0,"max":70.0},"hip_cm":{"min":86.0,"max":88.0},"rank":35},{"code":"WLA-1","label":"WLA-1","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":42.0,"chest_cm":81.0,"waist_cm":61.0,"hip_cm":87.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":40.5,"max":43.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":60.0,"max":62.0},"hip_cm":{"min":86.0,"max":88.0},"rank":36},{"code":"WLA","label":"WLA","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":63.0,"hip_cm":89.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":43.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":62.0,"max":64.0},"hip_cm":{"min":88.0,"max":90.0},"rank":37},{"code":"MWLA-1","label":"MWLA-1","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":45.0,"chest_cm":81.0,"waist_cm":65.0,"hip_cm":87.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":80.0,"max":82.0},"waist_cm":{"min":64.0,"max":66.0},"hip_cm":{"min":86.0,"max":88.0},"rank":38},{"code":"MWLA","label":"MWLA","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":45.0,"chest_cm":83.0,"waist_cm":67.0,"hip_cm":89.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":42.5,"max":47.5},"chest_cm":{"min":82.0,"max":84.0},"waist_cm":{"min":66.0,"max":68.0},"hip_cm":{"min":88.0,"max":90.0},"rank":39},{"code":"WLB","label":"WLB","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":65.0,"hip_cm":91.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":85.5},"waist_cm":{"min":64.0,"max":65.5},"hip_cm":{"min":90.0,"max":91.5},"rank":40},{"code":"MWLB","label":"MWLB","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":91.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":85.5},"waist_cm":{"min":68.0,"max":69.5},"hip_cm":{"min":90.0,"max":91.5},"rank":41},{"code":"WLC","label":"WLC","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":55.0,"chest_cm":86.0,"waist_cm":66.0,"hip_cm":92.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":85.5,"max":86.5},"waist_cm":{"min":65.5,"max":66.5},"hip_cm":{"min":91.5,"max":92.5},"rank":42},{"code":"MWLC","label":"MWLC","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":55.0,"chest_cm":86.0,"waist_cm":70.0,"hip_cm":92.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":85.5,"max":86.5},"waist_cm":{"min":69.5,"max":70.5},"hip_cm":{"min":91.5,"max":92.5},"rank":43},{"code":"WLD","label":"WLD","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":60.0,"chest_cm":87.0,"waist_cm":67.0,"hip_cm":93.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":57.5,"max":62.0},"chest_cm":{"min":86.5,"max":88.0},"waist_cm":{"min":66.5,"max":68.0},"hip_cm":{"min":92.5,"max":94.0},"rank":44},{"code":"MWLD","label":"MWLD","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":60.0,"chest_cm":87.0,"waist_cm":71.0,"hip_cm":93.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":57.5,"max":62.0},"chest_cm":{"min":86.5,"max":88.0},"waist_cm":{"min":70.5,"max":72.0},"hip_cm":{"min":92.5,"max":94.0},"rank":45},{"code":"WLE","label":"WLE","band_label":"身長帯 WL・164cm目安","group":"L/standard","series":"standard","ref":{"height_cm":164.0,"weight_kg":64.0,"chest_cm":89.0,"waist_cm":69.0,"hip_cm":95.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":62.0,"max":66.0},"chest_cm":{"min":88.0,"max":90.0},"waist_cm":{"min":68.0,"max":70.0},"hip_cm":{"min":94.0,"max":96.0},"rank":46},{"code":"MWLE","label":"MWLE","band_label":"身長帯 WL・164cm目安・腹囲大きめ（M）","group":"L/M","series":"M","ref":{"height_cm":164.0,"weight_kg":64.0,"chest_cm":89.0,"waist_cm":73.0,"hip_cm":95.0},"height_cm":{"min":160.5,"max":167.0},"weight_kg":{"min":62.0,"max":66.0},"chest_cm":{"min":88.0,"max":90.0},"waist_cm":{"min":72.0,"max":74.0},"hip_cm":{"min":94.0,"max":96.0},"rank":47},{"code":"WXLA-1","label":"WXLA-1","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":47.0,"chest_cm":85.0,"waist_cm":65.0,"hip_cm":91.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":45.5,"max":48.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":64.0,"max":66.0},"hip_cm":{"min":90.0,"max":92.0},"rank":48},{"code":"WXLA","label":"WXLA","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":50.0,"chest_cm":87.0,"waist_cm":67.0,"hip_cm":93.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":48.5,"max":52.5},"chest_cm":{"min":86.0,"max":88.0},"waist_cm":{"min":66.0,"max":68.0},"hip_cm":{"min":92.0,"max":94.0},"rank":49},{"code":"MWXLA-1","label":"MWXLA-1","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":50.0,"chest_cm":85.0,"waist_cm":69.0,"hip_cm":91.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":84.0,"max":86.0},"waist_cm":{"min":68.0,"max":70.0},"hip_cm":{"min":90.0,"max":92.0},"rank":50},{"code":"MWXLA","label":"MWXLA","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":50.0,"chest_cm":87.0,"waist_cm":71.0,"hip_cm":93.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":47.5,"max":52.5},"chest_cm":{"min":86.0,"max":88.0},"waist_cm":{"min":70.0,"max":72.0},"hip_cm":{"min":92.0,"max":94.0},"rank":51},{"code":"WXLB","label":"WXLB","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":55.0,"chest_cm":89.0,"waist_cm":69.0,"hip_cm":95.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":88.0,"max":89.5},"waist_cm":{"min":68.0,"max":69.5},"hip_cm":{"min":94.0,"max":95.5},"rank":52},{"code":"MWXLB","label":"MWXLB","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":55.0,"chest_cm":89.0,"waist_cm":73.0,"hip_cm":95.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":52.5,"max":57.5},"chest_cm":{"min":88.0,"max":89.5},"waist_cm":{"min":72.0,"max":73.5},"hip_cm":{"min":94.0,"max":95.5},"rank":53},{"code":"WXLC","label":"WXLC","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":70.0,"hip_cm":96.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":89.5,"max":90.5},"waist_cm":{"min":69.5,"max":70.5},"hip_cm":{"min":95.5,"max":96.5},"rank":54},{"code":"MWXLC","label":"MWXLC","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":60.0,"chest_cm":90.0,"waist_cm":74.0,"hip_cm":96.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":57.5,"max":62.5},"chest_cm":{"min":89.5,"max":90.5},"waist_cm":{"min":73.5,"max":74.5},"hip_cm":{"min":95.5,"max":96.5},"rank":55},{"code":"WXLD","label":"WXLD","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":65.0,"chest_cm":91.0,"waist_cm":71.0,"hip_cm":97.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":62.5,"max":67.0},"chest_cm":{"min":90.5,"max":92.0},"waist_cm":{"min":70.5,"max":72.0},"hip_cm":{"min":96.5,"max":98.0},"rank":56},{"code":"MWXLD","label":"MWXLD","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":65.0,"chest_cm":91.0,"waist_cm":75.0,"hip_cm":97.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":62.5,"max":67.0},"chest_cm":{"min":90.5,"max":92.0},"waist_cm":{"min":74.5,"max":76.0},"hip_cm":{"min":96.5,"max":98.0},"rank":57},{"code":"WXLE","label":"WXLE","band_label":"身長帯 WXL・170cm目安","group":"XL/standard","series":"standard","ref":{"height_cm":170.0,"weight_kg":69.0,"chest_cm":93.0,"waist_cm":73.0,"hip_cm":99.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":67.0,"max":71.0},"chest_cm":{"min":92.0,"max":94.0},"waist_cm":{"min":72.0,"max":74.0},"hip_cm":{"min":98.0,"max":100.0},"rank":58},{"code":"MWXLE","label":"MWXLE","band_label":"身長帯 WXL・170cm目安・腹囲大きめ（M）","group":"XL/M","series":"M","ref":{"height_cm":170.0,"weight_kg":69.0,"chest_cm":93.0,"waist_cm":77.0,"hip_cm":99.0},"height_cm":{"min":167.0,"max":173.0},"weight_kg":{"min":67.0,"max":71.0},"chest_cm":{"min":92.0,"max":94.0},"waist_cm":{"min":76.0,"max":78.0},"hip_cm":{"min":98.0,"max":100.0},"rank":59}]}}}]}/*SIZE_MASTER_END*/;
+</script>
+
+<!-- ============ 判定ロジック（DOMに触れない。tests/ からNodeで検証） ============ -->
+<script id="raps-logic">
+var RAPS_SIZE = (function () {
+  "use strict";
+  var LABELS = { height_cm: "身長", weight_kg: "体重", chest_cm: "胸囲", waist_cm: "腹囲", hip_cm: "尻囲" };
+  var UNITS = { height_cm: "cm", weight_kg: "kg", chest_cm: "cm", waist_cm: "cm", hip_cm: "cm" };
+  var GIRTHS = ["chest_cm", "waist_cm", "hip_cm"];
+
+  function isNum(v) { return typeof v === "number" && isFinite(v); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+
+  // 仕様書 4章の擬似コードに沿った重み付き距離計算
+  function evaluateSize(input, sizes, weights) {
+    return sizes.map(function (size) {
+      var penalty = 0, notes = [];
+      Object.keys(weights).forEach(function (key) {
+        var val = input[key];
+        if (!isNum(val)) return; // 任意項目が未入力ならスキップ
+        var range = size[key];
+        if (!range) return;
+        if (val < range.min) {
+          penalty += (range.min - val) * weights[key];
+          notes.push({ key: key, dir: "under", diff: range.min - val, weighted: (range.min - val) * weights[key] });
+        } else if (val > range.max) {
+          penalty += (val - range.max) * weights[key];
+          notes.push({ key: key, dir: "over", diff: val - range.max, weighted: (val - range.max) * weights[key] });
+        }
+      });
+      return { size: size, penalty: penalty, notes: notes };
+    }).sort(function (a, b) {
+      if (Math.abs(a.penalty - b.penalty) > 1e-9) return a.penalty - b.penalty;
+      // 同点：標準系列を優先 → 基準値との近さ → 並び順
+      var sa = a.size.series === "standard" ? 0 : 1, sb = b.size.series === "standard" ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      var da = centerDistance(input, a.size), db = centerDistance(input, b.size);
+      if (Math.abs(da - db) > 1e-9) return da - db;
+      return a.size.rank - b.size.rank;
+    });
+  }
+
+  // 同点のときの補助：基準値（点値）との相対距離
+  function centerDistance(input, size) {
+    var d = 0;
+    Object.keys(LABELS).forEach(function (key) {
+      if (isNum(input[key]) && size.ref && isNum(size.ref[key])) {
+        var r = (input[key] - size.ref[key]) / size.ref[key];
+        d += r * r;
+      }
+    });
+    return d;
+  }
+
+  function findCategory(master, categoryId) {
+    for (var i = 0; i < master.categories.length; i++) {
+      if (master.categories[i].id === categoryId) return master.categories[i];
+    }
+    return null;
+  }
+
+  // 同じグループ（同じ身長帯）の中の前後。グループに1サイズしか無いとき（レンタル）は全体の前後。
+  function neighbors(sizes, size) {
+    var same = sizes.filter(function (s) { return s.group === size.group; });
+    var list = same.length > 1 ? same : sizes;
+    list = list.slice().sort(function (a, b) { return a.rank - b.rank; });
+    var i = list.indexOf(size);
+    return { smaller: i > 0 ? list[i - 1] : null, larger: i >= 0 && i < list.length - 1 ? list[i + 1] : null };
+  }
+
+  function fitLevel(penalty, config) {
+    if (penalty <= 1e-9) return { key: "high", text: "適合度：高い" };
+    if (penalty <= config.FIT_LEVEL_GOOD) return { key: "high", text: "適合度：良い" };
+    if (penalty <= config.OVER_TOLERANCE_THRESHOLD) return { key: "mid", text: "適合度：ふつう" };
+    return { key: "low", text: "適合度：低い" };
+  }
+
+  function noteText(n) {
+    return LABELS[n.key] + "が目安より約" + round1(n.diff) + UNITS[n.key] + (n.dir === "over" ? "大きめ" : "小さめ") + "です。";
+  }
+
+  function recommend(input, master, config) {
+    var gender = input.gender === "unisex" ? (master.unisex_maps_to || "male") : input.gender;
+    var cat = findCategory(master, input.category);
+    if (!cat || !cat.genders[gender]) return { error: "このカテゴリ・性別のサイズ表がありません。" };
+    var sizes = cat.genders[gender].sizes;
+    var ranked = evaluateSize(input, sizes, config.weights);
+    var best = ranked[0];
+
+    // 着心地の好み：最良から FIT_SLACK 以内の候補のうち、同じ身長帯で一番小さい／大きいもの
+    // 同じ身長帯に1サイズしか無い場合（レンタル等）は、身長（丈）が変わるのを防ぐためメイン推奨は動かさない
+    var chosen = best;
+    var pref = input.fit_preference || "standard";
+    if (pref !== "standard") {
+      var groupSize = sizes.filter(function (s) { return s.group === best.size.group; }).length;
+      if (groupSize > 1) {
+        var cands = ranked.filter(function (r) {
+          return r.penalty <= best.penalty + config.FIT_SLACK && r.size.group === best.size.group;
+        });
+        cands.sort(function (a, b) { return a.size.rank - b.size.rank; });
+        chosen = pref === "tight" ? cands[0] : cands[cands.length - 1];
+      }
+    }
+
+    var nb = neighbors(sizes, chosen.size);
+    var lookup = function (s) { return s ? ranked.filter(function (r) { return r.size === s; })[0] : null; };
+    var level = fitLevel(chosen.penalty, config);
+
+    // 判定コメント（最大2行＋補足）
+    var comment = [];
+    var notes = chosen.notes.slice().sort(function (a, b) { return b.weighted - a.weighted; });
+    if (notes.length === 0) comment.push("入力した数値は、このサイズの目安範囲に収まっています。");
+    notes.slice(0, 2).forEach(function (n) { comment.push(noteText(n)); });
+    if (chosen !== best) {
+      comment.push((pref === "tight" ? "フィット重視のため小さめ" : "ゆったり希望のため大きめ") +
+        "の" + chosen.size.label + "をおすすめしています（標準の判定は" + best.size.label + "）。");
+    }
+    var girthCount = GIRTHS.filter(function (k) { return isNum(input[k]); }).length;
+    if (girthCount === 0) comment.push("胸囲・腹囲・尻囲を入れると、判定がより正確になります。");
+    if (input.gender === "unisex") comment.push("「指定なし」は男性サイズ表で判定しています。");
+
+    // オーダー推奨アラート
+    var reasons = [];
+    if (chosen.penalty > config.OVER_TOLERANCE_THRESHOLD) {
+      reasons.push("入力した数値が、既成サイズの目安範囲から大きく外れています。");
+    }
+    var wNote = chosen.notes.filter(function (n) { return n.key === "weight_kg"; })[0];
+    if (wNote && wNote.diff >= config.WEIGHT_GAP_ALERT_KG) {
+      reasons.push("身長に対して体重が目安から約" + round1(wNote.diff) + "kg" + (wNote.dir === "over" ? "多く" : "少なく") + "、既成サイズではフィットしにくい可能性があります。");
+    }
+
+    return {
+      category: cat, gender: gender, provisional: !!cat.provisional,
+      best: best, chosen: chosen,
+      smaller: lookup(nb.smaller), larger: lookup(nb.larger),
+      ranked: ranked, level: level, comment: comment,
+      alert: { needed: reasons.length > 0, reasons: reasons }
+    };
+  }
+
+  function resultText(input, res) {
+    var g = { male: "男性", female: "女性", unisex: "指定なし" }[input.gender];
+    var f = { tight: "フィット重視", standard: "標準", loose: "ゆったり" }[input.fit_preference || "standard"];
+    var lines = ["【既成サイズ簡易チェック結果】",
+      "用途：" + res.category.label, "性別：" + g,
+      "身長：" + input.height_cm + "cm／体重：" + input.weight_kg + "kg"];
+    var girths = GIRTHS.filter(function (k) { return isNum(input[k]); })
+      .map(function (k) { return LABELS[k] + input[k] + "cm"; });
+    if (girths.length) lines.push(girths.join("／"));
+    lines.push("着心地の好み：" + f);
+    lines.push("おすすめ：" + res.chosen.size.label + (res.chosen.size.band_label ? "［" + res.chosen.size.band_label + "］" : "") + "（" + res.level.text.replace("適合度：", "適合度 ") + "）");
+    var alts = [];
+    if (res.smaller) alts.push("小さめ " + res.smaller.size.label);
+    if (res.larger) alts.push("大きめ " + res.larger.size.label);
+    if (alts.length) lines.push("代替候補：" + alts.join("／"));
+    res.comment.forEach(function (c) { lines.push("・" + c); });
+    if (res.alert.needed) lines.push("※オーダー（フル／セミ）相談をおすすめ");
+    return lines.join("\n");
+  }
+
+  // 詳細版の一覧：上位n件（選んだサイズが入っていなければ末尾に加える）
+  function topList(res, n, config) {
+    var rows = res.ranked.slice(0, n);
+    if (rows.indexOf(res.chosen) < 0) rows.push(res.chosen);
+    return rows.map(function (r) {
+      var ref = r.size.ref || {};
+      return {
+        size: r.size, penalty: r.penalty,
+        level: fitLevel(r.penalty, config).text.replace("適合度：", ""),
+        refs: ["height_cm", "weight_kg", "chest_cm", "waist_cm", "hip_cm"].map(function (k) { return isNum(ref[k]) ? String(ref[k]) : "-"; })
+      };
+    });
+  }
+
+  return { evaluateSize: evaluateSize, recommend: recommend, resultText: resultText, topList: topList, LABELS: LABELS };
+})();
+if (typeof module !== "undefined") module.exports = RAPS_SIZE;
+</script>
+
+<!-- ============ 画面（UI） ============ -->
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $("form");
+  var lastText = "";
+
+  // 1つの版＝1つのカテゴリ（rental.html はレンタル、readymade.html は既製全サイズ）
+  var CATEGORY = RAPS_VARIANT.category;
+
+  // スライダーと数値入力の同期
+  [["height_range", "height_cm"], ["weight_range", "weight_kg"]].forEach(function (p) {
+    var r = $(p[0]), n = $(p[1]);
+    r.addEventListener("input", function () { n.value = r.value; });
+    n.addEventListener("input", function () { var v = parseFloat(n.value); if (isFinite(v)) r.value = v; });
+  });
+
+  function radio(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : null; }
+  function num(id) { var v = $(id).value.trim(); if (v === "") return null; var n = parseFloat(v); return isFinite(n) ? n : NaN; }
+
+  function readInput() {
+    var errs = {};
+    var h = num("height_cm"), w = num("weight_kg");
+    if (h === null || isNaN(h) || h < 140 || h > 200) errs.height_cm = "身長は140〜200cmの範囲で入力してください。";
+    if (w === null || isNaN(w) || w < 35 || w > 130) errs.weight_kg = "体重は35〜130kgの範囲で入力してください。";
+    var g = {};
+    ["chest_cm", "waist_cm", "hip_cm"].forEach(function (k) {
+      var v = num(k);
+      if (v === null) return;
+      if (isNaN(v) || v < 40 || v > 160) errs.girth = "胸囲・腹囲・尻囲は40〜160cmの範囲で入力してください（未入力でも判定できます）。";
+      else g[k] = v;
+    });
+    $("height_cm_err").textContent = errs.height_cm || "";
+    $("weight_kg_err").textContent = errs.weight_kg || "";
+    $("girth_err").textContent = errs.girth || "";
+    if (errs.girth) $("girths").open = true;
+    if (Object.keys(errs).length) return null;
+    return {
+      category: CATEGORY, gender: radio("gender"), fit_preference: radio("fit_preference") || "standard",
+      height_cm: h, weight_kg: w, chest_cm: g.chest_cm, waist_cm: g.waist_cm, hip_cm: g.hip_cm
+    };
+  }
+
+  function render(input, res) {
+    $("r-size").textContent = res.chosen.size.label;
+    $("r-band").textContent = res.chosen.size.band_label || "";
+    var fit = $("r-fit");
+    fit.textContent = res.level.text;
+    fit.className = "fit fit-" + res.level.key;
+
+    var alts = $("r-alts"); alts.textContent = "";
+    var addP = function (t) { var p = document.createElement("p"); p.textContent = t; alts.appendChild(p); };
+    if (res.smaller) addP("タイトめがお好みなら：" + res.smaller.size.label);
+    if (res.larger) addP("ゆったりめがお好みなら：" + res.larger.size.label);
+    alts.hidden = !res.smaller && !res.larger;
+
+    var ul = $("r-comment"); ul.textContent = "";
+    res.comment.forEach(function (c) { var li = document.createElement("li"); li.textContent = c; ul.appendChild(li); });
+
+    var al = $("r-alert");
+    al.textContent = "";
+    if (res.alert.needed) {
+      var s = document.createElement("strong"); s.textContent = "既成サイズではフィットしにくい可能性があります";
+      al.appendChild(s);
+      res.alert.reasons.forEach(function (t) { var d = document.createElement("div"); d.textContent = t; al.appendChild(d); });
+      var d2 = document.createElement("div"); d2.textContent = "フルオーダー／セミオーダーでのご相談をおすすめします。"; al.appendChild(d2);
+    }
+    al.hidden = !res.alert.needed;
+
+    var cta = $("r-cta");
+    var url = res.alert.needed ? (RAPS_CONFIG.orderUrl || RAPS_CONFIG.consultUrl) : RAPS_CONFIG.consultUrl;
+    cta.textContent = res.alert.needed ? "オーダー・サイズについて相談する" : "このサイズで空き状況・試着を相談する";
+    if (url) { cta.href = url; cta.hidden = false; } else { cta.hidden = true; }
+
+    // 詳細版：近いサイズの一覧（基準値つき）
+    var rank = $("r-rank"); rank.textContent = "";
+    var n = RAPS_VARIANT.showRanking || 0;
+    if (n > 0) {
+      var h = document.createElement("p"); h.className = "rank-h"; h.textContent = "近いサイズ（上位" + n + "件）"; rank.appendChild(h);
+      var tbl = document.createElement("table");
+      var thead = document.createElement("tr");
+      ["サイズ", "適合度", "身長", "体重", "胸囲", "腹囲", "尻囲"].forEach(function (t) {
+        var th = document.createElement("th"); th.textContent = t; thead.appendChild(th);
+      });
+      tbl.appendChild(thead);
+      RAPS_SIZE.topList(res, n, RAPS_CONFIG).forEach(function (row) {
+        var tr = document.createElement("tr");
+        if (row.size === res.chosen.size) tr.className = "is-chosen";
+        [row.size.label, row.level].concat(row.refs).forEach(function (t) {
+          var td = document.createElement("td"); td.textContent = t; tr.appendChild(td);
+        });
+        tbl.appendChild(tr);
+      });
+      rank.appendChild(tbl);
+      var note = document.createElement("p"); note.className = "rank-note";
+      note.textContent = "身長・体重・胸囲・腹囲・尻囲は各サイズの基準値（cm・kg）です。";
+      rank.appendChild(note);
+    }
+    rank.hidden = n <= 0;
+
+    lastText = RAPS_SIZE.resultText(input, res);
+    $("r-copied").textContent = url ? "" : "お問い合わせの際は、上の結果をコピーしてお伝えください。";
+    var box = $("result"); box.hidden = false;
+    box.focus({ preventScroll: true });
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+
+    if (RAPS_CONFIG.postMessageToParent && window.parent !== window) {
+      // 寸法は送らない（サイズコード・表示名・カテゴリだけ）
+      window.parent.postMessage({ type: "raps-size-check", category: res.category.id,
+        code: res.chosen.size.code, label: res.chosen.size.label, orderAlert: res.alert.needed }, "*");
+    }
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var input = readInput();
+    if (!input) return;
+    var res = RAPS_SIZE.recommend(input, SIZE_MASTER, RAPS_CONFIG);
+    if (res.error) { alert(res.error); return; }
+    render(input, res);
+  });
+
+  // クリップボードへコピー（iframe内でClipboard APIが拒否されたら従来方式）
+  $("r-copy").addEventListener("click", function () {
+    var done = function () { $("r-copied").textContent = "コピーしました。お問い合わせフォームに貼り付けてください。"; };
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = lastText; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (err) { $("r-copied").textContent = "コピーできませんでした。"; }
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(lastText).then(done, fallback);
+    else fallback();
+  });
+
+  if (SIZE_MASTER.categories.some(function (c) { return c.provisional; }) && window.console) {
+    console.info("[RAPS] 暫定のサイズ一覧を含みます（config/categories.json の provisional）。");
+  }
+})();
+</script>
+</body>
+</html>
